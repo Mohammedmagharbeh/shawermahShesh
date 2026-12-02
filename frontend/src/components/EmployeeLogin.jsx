@@ -6,6 +6,7 @@ import { useUser } from "@/contexts/UserContext";
 import toast from "react-hot-toast";
 import { useTranslation } from "react-i18next";
 import { Lock, User, Eye, EyeOff, Loader2 } from "lucide-react";
+import { useRestaurantHours } from "@/hooks/useRestaurantHours";
 
 function EmployeeLogin() {
   const { t, i18n } = useTranslation();
@@ -13,7 +14,7 @@ function EmployeeLogin() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [isOpen, setIsOpen] = useState(true);
+  const isOpen = useRestaurantHours(); // نفس منطق صفحة الزبائن
 
   const navigate = useNavigate();
   const { login, isAuthenticated } = useUser();
@@ -21,21 +22,9 @@ function EmployeeLogin() {
   const direction = i18n.language === "ar" ? "rtl" : "ltr";
 
   useEffect(() => {
-    const checkStatus = () => {
-      const hour = new Date().getHours();
-      if (hour >= 3 && hour < 10) {
-        setIsOpen(false);
-      } else {
-        setIsOpen(true);
-      }
-    };
-
-    checkStatus();
-    const interval = setInterval(checkStatus, 60000);
     document.body.style.background = "#b80505";
     return () => {
       document.body.style.background = "";
-      clearInterval(interval);
     };
   }, []);
 
@@ -70,7 +59,7 @@ function EmployeeLogin() {
       );
 
       if (res.data.token) {
-        // التعديل هنا يا غالي: نأخذ الرول من res.data.user.role وليس كلمة "employee" ثابتة
+        // نأخذ الرول من res.data.user.role وليس كلمة "employee" ثابتة
         const userRole = res.data.user.role;
 
         login({
