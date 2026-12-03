@@ -45,6 +45,7 @@ export const UserProvider = ({ children }) => {
   );
 
   const logout = useCallback(async () => {
+      console.trace("LOGOUT FROM");
     const currentUser = userRef.current;
     if (currentUser?.role === "rider" && currentUser?.token) {
       try {
