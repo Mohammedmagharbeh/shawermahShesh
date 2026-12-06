@@ -24,6 +24,8 @@ const promoCodeRoutes = require("./routes/promoCodeRoutes");
 const pushRoutes = require("./routes/push");
 const deliveryRoutes = require("./routes/deliveryRoutes");
 const { startIshbekPoller } = require("./utils/ishbekPoller");
+const { startStockScheduler } = require("./utils/stockScheduler"); // ✅ جديد
+
 // const notifications = require("./routes/notifications");
 
 // const emailRoutes = require("./routes/emailRoutes");
@@ -48,6 +50,8 @@ io.on("connection", (socket) => {
 app.set("io", io);
 
 startIshbekPoller(io);
+startStockScheduler(io); // ✅ جديد
+
 // Register routes
 
 app.use("/api", userroutes);
