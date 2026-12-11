@@ -3201,7 +3201,7 @@ export default function DispatchQueue() {
         );
         setSelectedOrderForModal(null);
         fetchQueueData();
-        await printOrderInvoice(res.order || order);
+        await printOrderInvoice(res.order || order, { force: false });
       }
     } catch (error) {
       console.error("Handover error:", error);
@@ -3229,7 +3229,7 @@ export default function DispatchQueue() {
         fetchQueueData();
         const orderToPrint = res.order || orderObj;
         if (orderToPrint) {
-          await printOrderInvoice(orderToPrint);
+          await printOrderInvoice(orderToPrint, { force: false });
         }
       }
     } catch (error) {
@@ -3495,10 +3495,18 @@ export default function DispatchQueue() {
   };
 
   // Print Invoice to Cashier Thermal Printer for CURRENT DEVICE ONLY with browser fallback
-  const printOrderInvoice = async (order) => {
+  const printOrderInvoice = async (order, options = {}) => {
     if (!order) return;
+    const force = options.force === true;
     try {
-      const res = await printCashierInvoice(order, { printerIp: selectedCashierIp, force: true });
+      const res = await printCashierInvoice(order, {
+        printerIp: selectedCashierIp,
+        force,
+        token: user?.token,
+      });
+      if (res?.skippedDuplicate) {
+        return;
+      }
       if (res?.success) {
         toast.success(`تم إرسال الفاتورة #${order.sequenceNumber || order._id?.slice(-6)} لطابعة ${res.printer || "الكاشير"} (${res.ip || selectedCashierIp}) بنجاح 🖨️`);
         return;
@@ -5322,7 +5330,7 @@ export default function DispatchQueue() {
                 <div className="border-t border-gray-100 bg-gray-50 px-4 sm:px-5 py-3 flex items-center justify-between gap-3">
                   <Button
                     variant="outline"
-                    onClick={() => printOrderInvoice(currentModalOrder)}
+                    onClick={() => printOrderInvoice(currentModalOrder, { force: true })}
                     className="border-gray-200 text-gray-700 hover:text-red-700 font-bold text-xs flex items-center gap-1.5 rounded-xl h-9"
                   >
                     <Printer className="w-4 h-4 text-red-600" />

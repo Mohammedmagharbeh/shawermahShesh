@@ -829,8 +829,11 @@ exports.updateOrder = async (req, res) => {
         order: updatedOrder,
       });
 
-      // ✅ بث أمر الطباعة الحرارية عند تأكيد الطلب
-      if (updates.status === "Confirmed") {
+      // ✅ بث أمر الطباعة الحرارية فقط عند انتقال الطلب إلى Confirmed لأول مرة
+      if (
+        updates.status === "Confirmed" &&
+        (!before || before.status !== "Confirmed")
+      ) {
         io.emit("autoPrintOrder", updatedOrder);
       }
     }
@@ -868,5 +871,55 @@ exports.printOrder = async (req, res) => {
   } catch (err) {
     console.error("printOrder error:", err);
     res.status(500).json({ message: err.message });
+  }
+};
+
+// ✅ حجز قفل الطباعة التلقائية ذرياً لمنع تكرار الطباعة بين عدة أجهزة أو متصفحات
+exports.claimOrderPrint = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!id || !isValidId(id)) {
+      return res.status(400).json({ success: false, message: "Invalid order ID" });
+    }
+
+    const scope = req.body?.scope === "cashier" ? "cashier" : "kitchen";
+    const field = scope === "cashier" ? "cashierPrintedAt" : "kitchenPrintedAt";
+
+    const claimedOrder = await Order.findOneAndUpdate(
+      {
+        _id: id,
+        $or: [{ [field]: null }, { [field]: { $exists: false } }],
+      },
+      { $set: { [field]: new Date() } },
+      { new: true },
+    ).select("_id kitchenPrintedAt cashierPrintedAt");
+
+    return res.status(200).json({
+      success: true,
+      claimed: Boolean(claimedOrder),
+    });
+  } catch (err) {
+    console.error("claimOrderPrint error:", err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// ✅ تحرير قفل الطباعة في حال فشل الإرسال لجميع الطابعات على الجهاز الحالي
+exports.releaseOrderPrint = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!id || !isValidId(id)) {
+      return res.status(400).json({ success: false, message: "Invalid order ID" });
+    }
+
+    const scope = req.body?.scope === "cashier" ? "cashier" : "kitchen";
+    const field = scope === "cashier" ? "cashierPrintedAt" : "kitchenPrintedAt";
+
+    await Order.findByIdAndUpdate(id, { $set: { [field]: null } });
+
+    return res.status(200).json({ success: true });
+  } catch (err) {
+    console.error("releaseOrderPrint error:", err);
+    return res.status(500).json({ success: false, message: err.message });
   }
 };

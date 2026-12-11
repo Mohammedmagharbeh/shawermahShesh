@@ -102,8 +102,10 @@ function AdminDashboard() {
   useEffect(() => {
     let mounted = true;
     const checkStatus = async () => {
-      const isOnline = await checkPrintAgentStatus();
-      if (mounted) setPrintAgentOnline(isOnline);
+      const res = await checkPrintAgentStatus();
+      if (mounted) {
+        setPrintAgentOnline(Boolean(res?.online || res?.agent));
+      }
     };
     checkStatus();
     const interval = setInterval(checkStatus, 15000);
@@ -120,14 +122,14 @@ function AdminDashboard() {
         "[AdminDashboard] Socket autoPrintOrder received:",
         orderToPrint?._id,
       );
-      autoPrintOrder(orderToPrint);
+      autoPrintOrder(orderToPrint, { token: user?.token });
     };
 
     socket.on("autoPrintOrder", handleAutoPrint);
     return () => {
       socket.off("autoPrintOrder", handleAutoPrint);
     };
-  }, []);
+  }, [user?.token]);
 
   useEffect(() => {
     getTodayOrders();
@@ -259,7 +261,10 @@ function AdminDashboard() {
     if (newStatus === "Confirmed") {
       const orderToPrint = orders.find((o) => o._id === orderId);
       if (orderToPrint) {
-        autoPrintOrder({ ...orderToPrint, status: "Confirmed" });
+        autoPrintOrder(
+          { ...orderToPrint, status: "Confirmed" },
+          { token: user?.token },
+        );
       }
     }
   };
@@ -542,7 +547,10 @@ function AdminDashboard() {
                             payload.confirmedBy = user.name || user.username;
                           updateOrder(o._id, payload);
                           // ✅ طباعة حرارية تلقائية صامتة على شبكة الطابعات
-                          autoPrintOrder({ ...o, status: "Confirmed" });
+                          autoPrintOrder(
+                            { ...o, status: "Confirmed" },
+                            { token: user?.token },
+                          );
                           setIncomingOrder((prev) =>
                             prev.filter((ord) => ord._id !== o._id),
                           );
@@ -985,24 +993,6 @@ function AdminDashboard() {
                       {t("delete_order")}
                     </Button>
                   )}
-
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="gap-1 border-blue-300 text-blue-700 hover:bg-blue-50"
-                    onClick={async () => {
-                      const res = await autoPrintOrder(order, { force: true });
-                      if (res.success) {
-                        toast.success("تم إرسال أمر الطباعة بنجاح");
-                      } else {
-                        toast.error(`تعذر الطباعة: ${res.reason || "خطأ"}`);
-                      }
-                    }}
-                    title="طباعة تلقائية صامتة على طابعات الشبكة"
-                  >
-                    <Printer className="h-4 w-4" />
-                    <span>طباعة الشبكة (تلقائي)</span>
-                  </Button>
 
                   <Button
                     variant="outline"

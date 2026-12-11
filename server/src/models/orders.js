@@ -90,6 +90,10 @@ const ordersSchema = new mongoose.Schema(
     submittedAt: { type: Date, default: null },
     returnedAt: { type: Date, default: null },
 
+    // Print deduplication timestamps (atomic multi-device print locks)
+    kitchenPrintedAt: { type: Date, default: null },
+    cashierPrintedAt: { type: Date, default: null },
+
     // Financial snapshot & settlement fields
     deliveryFeeSnapshot: { type: Number, default: null },
     driverSharePercentageSnapshot: { type: Number, default: null },

@@ -1,5 +1,6 @@
   const express = require("express");
   const validateJWT = require("../middlewares/validateJWT.js");
+  const requireRole = require("../middlewares/requireRole.js");
 
   const {
     createOrder,
@@ -12,6 +13,8 @@
     getMyActiveOrder,
     updateOrder,
     printOrder,
+    claimOrderPrint,
+    releaseOrderPrint,
   } = require("../controller/orderController.js");
 
   const router = express.Router();
@@ -26,6 +29,18 @@
   // router.put("/:id", validateJWT, updateOrder);
   router.put("/:id", updateOrder);
   router.post("/:id/print", printOrder);
+  router.post(
+    "/:id/claim-print",
+    validateJWT,
+    requireRole("admin", "employee", "cashier"),
+    claimOrderPrint,
+  );
+  router.post(
+    "/:id/release-print",
+    validateJWT,
+    requireRole("admin", "employee", "cashier"),
+    releaseOrderPrint,
+  );
   router.delete("/:id", validateJWT, deleteOrder);
 
   module.exports = router;

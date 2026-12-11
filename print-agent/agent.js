@@ -211,19 +211,34 @@ app.post("/api/print-raw", async (req, res) => {
       return res.status(400).json({ error: "Missing printerIp or data" });
     }
 
-    // Deduplication check per printer & order: e.g. "65abc_192.168.1.56"
-    const orderKey = orderId || orderNumber;
-    if (orderKey) {
-      const dedupeKey = `${orderKey}:${printerIp}`;
-      if (isDuplicate(dedupeKey, force)) {
+    // Deduplication check per printer & order (matches both orderId and orderNumber)
+    const keysToCheck = [];
+    if (orderId) keysToCheck.push(`${orderId}:${printerIp}`);
+    if (orderNumber !== undefined && orderNumber !== null && orderNumber !== "") {
+      keysToCheck.push(`seq:${orderNumber}:${printerIp}`);
+    }
+
+    if (!force && keysToCheck.length > 0) {
+      const now = Date.now();
+      const alreadyPrinted = keysToCheck.some((k) => {
+        const prev = printedOrdersCache.get(k);
+        return prev && now - prev < 60000;
+      });
+      if (alreadyPrinted) {
         console.log(
-          `[PrintAgent] Order #${orderNumber || orderKey} already printed on ${printerIp} within 30s. Skipping duplicate.`,
+          `[PrintAgent] Order #${orderNumber || orderId} already printed on ${printerIp} within 60s. Skipping duplicate.`,
         );
         return res.json({
           success: true,
           skippedDuplicate: true,
           message: "Duplicate print skipped",
         });
+      }
+      keysToCheck.forEach((k) => printedOrdersCache.set(k, now));
+      if (printedOrdersCache.size > 400) {
+        for (const [k, time] of printedOrdersCache.entries()) {
+          if (now - time > 120000) printedOrdersCache.delete(k);
+        }
       }
     }
 

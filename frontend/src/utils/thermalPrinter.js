@@ -680,33 +680,135 @@ function uint8ToBase64(bytes) {
   return window.btoa(binary);
 }
 
-// In-memory deduplication cache: maps orderKey (orderId or sequenceNumber) -> timestamp
+// In-memory + cross-tab localStorage deduplication cache
 const recentlyPrintedCache = new Map();
-const COOLDOWN_MS = 30000; // 30 seconds cooldown between automatic duplicate prints
+const inFlightPrintKeys = new Set();
+const COOLDOWN_MS = 60000; // 60 seconds cooldown between automatic duplicate prints
+const LS_PRINT_PREFIX = "shawermah_printed_";
+
+const API_BASE =
+  (typeof import.meta !== "undefined" && import.meta.env?.VITE_BASE_URL) ||
+  "http://localhost:5000/api";
+
+function getAuthToken(explicitToken) {
+  if (explicitToken) return explicitToken;
+  if (typeof document === "undefined") return null;
+  try {
+    const match = document.cookie
+      .split("; ")
+      .find((row) => row.startsWith("user="));
+    if (!match) return null;
+    const raw = decodeURIComponent(match.split("=").slice(1).join("="));
+    const parsed = JSON.parse(raw);
+    return parsed?.token || null;
+  } catch (e) {
+    return null;
+  }
+}
 
 export function isRecentlyPrinted(orderKey, force = false) {
   if (force || !orderKey) return false;
-  const lastTime = recentlyPrintedCache.get(String(orderKey));
+  const key = String(orderKey);
+  if (inFlightPrintKeys.has(key)) return true;
+
   const now = Date.now();
+  const lastTime = recentlyPrintedCache.get(key);
   if (lastTime && now - lastTime < COOLDOWN_MS) {
     return true;
   }
+
+  if (typeof window !== "undefined" && window.localStorage) {
+    try {
+      const lsRaw = window.localStorage.getItem(`${LS_PRINT_PREFIX}${key}`);
+      const lsTime = lsRaw ? Number(lsRaw) : 0;
+      if (lsTime && now - lsTime < COOLDOWN_MS) {
+        recentlyPrintedCache.set(key, lsTime);
+        return true;
+      }
+    } catch (e) {}
+  }
+
   return false;
 }
 
 export function markRecentlyPrinted(orderKey) {
   if (!orderKey) return;
+  const key = String(orderKey);
   const now = Date.now();
-  recentlyPrintedCache.set(String(orderKey), now);
+  recentlyPrintedCache.set(key, now);
+
+  if (typeof window !== "undefined" && window.localStorage) {
+    try {
+      window.localStorage.setItem(`${LS_PRINT_PREFIX}${key}`, String(now));
+    } catch (e) {}
+  }
 
   // Clean old entries (older than 5 minutes)
   if (recentlyPrintedCache.size > 200) {
-    for (const [key, time] of recentlyPrintedCache.entries()) {
+    for (const [k, time] of recentlyPrintedCache.entries()) {
       if (now - time > 300000) {
-        recentlyPrintedCache.delete(key);
+        recentlyPrintedCache.delete(k);
       }
     }
   }
+}
+
+function clearRecentlyPrinted(orderKey) {
+  if (!orderKey) return;
+  const key = String(orderKey);
+  recentlyPrintedCache.delete(key);
+  if (typeof window !== "undefined" && window.localStorage) {
+    try {
+      window.localStorage.removeItem(`${LS_PRINT_PREFIX}${key}`);
+    } catch (e) {}
+  }
+}
+
+async function claimOrderPrintOnServer(orderId, scope, explicitToken) {
+  if (!orderId || !API_BASE) return { claimed: true, fallback: true };
+  const token = getAuthToken(explicitToken);
+  if (!token) return { claimed: true, fallback: true };
+
+  try {
+    const res = await fetch(`${API_BASE}/order/${orderId}/claim-print`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ scope }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (res.status === 404) {
+      // Fail-open if backend hasn't been restarted with claim-print route yet
+      return { claimed: true, fallback: true };
+    }
+    if (!res.ok) {
+      return { claimed: true, fallback: true };
+    }
+    const data = await res.json();
+    return { claimed: Boolean(data?.claimed) };
+  } catch (e) {
+    return { claimed: true, fallback: true };
+  }
+}
+
+async function releaseOrderPrintOnServer(orderId, scope, explicitToken) {
+  if (!orderId || !API_BASE) return;
+  const token = getAuthToken(explicitToken);
+  if (!token) return;
+
+  try {
+    await fetch(`${API_BASE}/order/${orderId}/release-print`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ scope }),
+      signal: AbortSignal.timeout(3000),
+    });
+  } catch (e) {}
 }
 
 /**
@@ -743,44 +845,88 @@ export async function autoPrintOrder(order, options = {}) {
   if (!order) return { success: false, message: "No order provided" };
 
   const force = options.force === true;
-  const orderKey = String(order._id || order.sequenceNumber || "");
+  const rawOrderKey = String(order._id || order.sequenceNumber || "");
+  const lockKey = rawOrderKey ? `kitchen:${rawOrderKey}` : "";
 
-  // Prevent double printing within cooldown
-  if (orderKey && !force) {
-    if (isRecentlyPrinted(orderKey)) {
-      console.log(`[ThermalPrint] Order #${order.sequenceNumber || orderKey} was already printed recently. Skipping duplicate.`);
+  // 1. Synchronous deduplication (stops same-tab, local-click + socket race, and multi-tab duplicates)
+  if (lockKey && !force) {
+    if (isRecentlyPrinted(lockKey)) {
+      console.log(`[ThermalPrint] Order #${order.sequenceNumber || rawOrderKey} already printed/in-flight locally. Skipping duplicate.`);
       return { success: true, skippedDuplicate: true, message: "تمت طباعة هذا الطلب بالفعل" };
     }
-    markRecentlyPrinted(orderKey);
+    inFlightPrintKeys.add(lockKey);
+    markRecentlyPrinted(lockKey);
   }
 
-  const jobs = splitOrderForPrinters(order);
-  const results = [];
+  let claimedOnServer = false;
 
-  for (const job of jobs) {
-    try {
-      const canvas = renderReceiptToCanvas(order, job);
-      const rawBytes = canvasToEscPosRaster(canvas);
-      const res = await sendJobToPrinter(
-        job.printer.ip,
-        rawBytes,
-        order.sequenceNumber,
-        order._id,
-        force,
-      );
-      results.push({ printer: job.printer.id, ip: job.printer.ip, success: true, res });
-    } catch (err) {
-      console.error(`[ThermalPrint] Failed to print on ${job.printer.name}:`, err);
-      results.push({
-        printer: job.printer.id,
-        ip: job.printer.ip,
-        success: false,
-        error: err.message,
-      });
+  try {
+    // 2. For automatic prints, ensure local print-agent is actually online BEFORE claiming server lock
+    if (!force && typeof fetch === "function") {
+      const agentStatus = await checkPrintAgentStatus();
+      const isAgentOnline = Boolean(agentStatus?.online || agentStatus?.agent);
+      if (!isAgentOnline) {
+        if (lockKey) clearRecentlyPrinted(lockKey);
+        return {
+          success: false,
+          skippedOffline: true,
+          message: "وكيل الطباعة غير متصل على هذا الجهاز",
+        };
+      }
+
+      // 3. Atomic multi-PC lock: only one PC in the restaurant prints each confirmed order
+      if (order._id) {
+        const claimRes = await claimOrderPrintOnServer(
+          order._id,
+          "kitchen",
+          options.token,
+        );
+        if (!claimRes.claimed) {
+          console.log(`[ThermalPrint] Order #${order.sequenceNumber || order._id} claimed by another terminal. Skipping duplicate.`);
+          return { success: true, skippedDuplicate: true, message: "تمت الطباعة من جهاز آخر" };
+        }
+        claimedOnServer = !claimRes.fallback;
+      }
     }
-  }
 
-  return { success: true, jobsCount: jobs.length, results };
+    const jobs = splitOrderForPrinters(order);
+    const results = [];
+
+    for (const job of jobs) {
+      try {
+        const canvas = renderReceiptToCanvas(order, job);
+        const rawBytes = canvasToEscPosRaster(canvas);
+        const res = await sendJobToPrinter(
+          job.printer.ip,
+          rawBytes,
+          order.sequenceNumber,
+          order._id,
+          force,
+        );
+        results.push({ printer: job.printer.id, ip: job.printer.ip, success: true, res });
+      } catch (err) {
+        console.error(`[ThermalPrint] Failed to print on ${job.printer.name}:`, err);
+        results.push({
+          printer: job.printer.id,
+          ip: job.printer.ip,
+          success: false,
+          error: err.message,
+        });
+      }
+    }
+
+    // If every job failed, release the claim so another PC or retry can print
+    if (!force && jobs.length > 0 && results.every((r) => !r.success)) {
+      if (lockKey) clearRecentlyPrinted(lockKey);
+      if (claimedOnServer && order._id) {
+        await releaseOrderPrintOnServer(order._id, "kitchen", options.token);
+      }
+    }
+
+    return { success: true, jobsCount: jobs.length, results };
+  } finally {
+    if (lockKey) inFlightPrintKeys.delete(lockKey);
+  }
 }
 
 let currentDeviceCashierIp = "192.168.1.54";
@@ -837,7 +983,25 @@ export async function printCashierInvoice(order, options = {}) {
     targetPrinter = options.printer || PRINTER_CONFIG.printers.cashier;
   }
 
-  const force = options.force !== false; // manual print on cashier should always proceed
+  const force = options.force === true; // Only manual reprints pass force: true
+  const rawOrderKey = String(order._id || order.sequenceNumber || "");
+  const lockKey = rawOrderKey ? `cashier:${rawOrderKey}` : "";
+
+  if (lockKey && !force) {
+    if (isRecentlyPrinted(lockKey)) {
+      console.log(`[ThermalPrint] Cashier invoice #${order.sequenceNumber || rawOrderKey} already printed recently. Skipping duplicate.`);
+      return {
+        success: true,
+        skippedDuplicate: true,
+        printer: targetPrinter.name,
+        ip: targetPrinter.ip,
+      };
+    }
+    inFlightPrintKeys.add(lockKey);
+    markRecentlyPrinted(lockKey);
+  }
+
+  let claimedOnServer = false;
 
   const cashierJob = {
     printer: targetPrinter,
@@ -847,6 +1011,35 @@ export async function printCashierInvoice(order, options = {}) {
   };
 
   try {
+    if (!force && order._id) {
+      const agentStatus = await checkPrintAgentStatus();
+      const isAgentOnline = Boolean(agentStatus?.online || agentStatus?.agent);
+      if (!isAgentOnline) {
+        if (lockKey) clearRecentlyPrinted(lockKey);
+        return {
+          success: false,
+          printer: targetPrinter.name,
+          ip: targetPrinter.ip,
+          error: agentStatus?.error || "Print agent offline",
+        };
+      }
+
+      const claimRes = await claimOrderPrintOnServer(
+        order._id,
+        "cashier",
+        options.token,
+      );
+      if (!claimRes.claimed) {
+        return {
+          success: true,
+          skippedDuplicate: true,
+          printer: targetPrinter.name,
+          ip: targetPrinter.ip,
+        };
+      }
+      claimedOnServer = !claimRes.fallback;
+    }
+
     const canvas = renderReceiptToCanvas(order, cashierJob);
     const rawBytes = canvasToEscPosRaster(canvas);
     const res = await sendJobToPrinter(
@@ -858,11 +1051,18 @@ export async function printCashierInvoice(order, options = {}) {
     );
     return {
       success: true,
+      skippedDuplicate: Boolean(res?.skippedDuplicate),
       printer: targetPrinter.name,
       ip: targetPrinter.ip,
       res,
     };
   } catch (err) {
+    if (!force && claimedOnServer && order._id) {
+      await releaseOrderPrintOnServer(order._id, "cashier", options.token);
+    }
+    if (!force && lockKey) {
+      clearRecentlyPrinted(lockKey);
+    }
     console.error(`[ThermalPrint] Failed to print cashier invoice on ${targetPrinter.name} (${targetPrinter.ip}):`, err);
     return {
       success: false,
@@ -870,6 +1070,8 @@ export async function printCashierInvoice(order, options = {}) {
       ip: targetPrinter.ip,
       error: err.message,
     };
+  } finally {
+    if (lockKey) inFlightPrintKeys.delete(lockKey);
   }
 }
 
