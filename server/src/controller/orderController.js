@@ -94,7 +94,7 @@ exports.getAllOrders = async (req, res) => {
       Order.find(filter)
         .select("-__v")
         .populate("userId", "phone")
-        .populate("products.productId", "name image category")
+        .populate("products.productId", "name image category printer")
         .populate("shippingAddress", "name deliveryCost")
         .lean()
         .sort({ createdAt: -1 })
@@ -250,7 +250,7 @@ exports.getTodayOrders = async (req, res) => {
       // Only fetch the sub-fields the dashboard UI renders
       .populate(
         "products.productId",
-        "name image additions basePrice prices discount category",
+        "name image additions basePrice prices discount category printer",
       )
       .populate("userId", "phone")
       .populate("shippingAddress", "name deliveryCost")

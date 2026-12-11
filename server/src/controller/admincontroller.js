@@ -1,7 +1,11 @@
 const productsModel = require("../models/products");
 const categoryModel = require("../models/Category");
 const userModel = require("../models/user");
-const { USER_ROLES } = require("../constants");
+const {
+  USER_ROLES,
+  KITCHEN_PRINTERS,
+  getDefaultPrinterForProduct,
+} = require("../constants");
 const { cloudinary } = require("../config/cloudinary");
 
 // ✅ POST: Create Product
@@ -22,6 +26,7 @@ exports.postEat = async (req, res) => {
       additionsSelectionType,
       additionCategories = [],
       inStock = true,
+      printer,
     } = req.body;
 
     // ================================
@@ -125,6 +130,19 @@ exports.postEat = async (req, res) => {
     }
 
     // ================================
+    // ✅ Validate printer
+    // ================================
+    if (printer !== undefined && printer !== null && printer !== "") {
+      if (!KITCHEN_PRINTERS.includes(printer)) {
+        return res.status(400).json({ message: "Invalid kitchen printer" });
+      }
+    }
+    const resolvedPrinter =
+      printer && KITCHEN_PRINTERS.includes(printer)
+        ? printer
+        : getDefaultPrinterForProduct(null, category);
+
+    // ================================
     // ✅ Save product
     // ================================
     const createdProduct = await productsModel.create({
@@ -142,7 +160,10 @@ exports.postEat = async (req, res) => {
       additionsSelectionType,
       additionCategories, // new feature
       inStock: Boolean(inStock),
+      printer: resolvedPrinter,
     });
+
+    await createdProduct.populate("category");
 
     return res.status(201).json({
       message: "✅ Product created successfully",
@@ -173,6 +194,7 @@ exports.updatedfood = async (req, res) => {
       additionsSelectionType,
       additionCategories = [],
       inStock = true,
+      printer,
     } = req.body;
 
     // ================================
@@ -280,18 +302,27 @@ exports.updatedfood = async (req, res) => {
 
     if (imageUrl) updatedData.image = imageUrl;
 
+    if (printer !== undefined && printer !== null && printer !== "") {
+      if (!KITCHEN_PRINTERS.includes(printer)) {
+        return res.status(400).json({ message: "Invalid kitchen printer" });
+      }
+      updatedData.printer = printer;
+    }
+
     // ================================
     // ✅ Update DB
     // ================================
 
-    const updatedProduct = await productsModel.findByIdAndUpdate(
-      id,
-      { $set: updatedData },
-      {
-        new: true,
-        runValidators: true,
-      },
-    );
+    const updatedProduct = await productsModel
+      .findByIdAndUpdate(
+        id,
+        { $set: updatedData },
+        {
+          new: true,
+          runValidators: true,
+        },
+      )
+      .populate("category");
 
     if (!updatedProduct) {
       return res.status(404).json({ message: "Product not found" });
@@ -358,6 +389,39 @@ exports.reorderProducts = async (req, res) => {
   } catch (err) {
     console.error("Reorder error:", err);
     res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// ✅ PUT: Update only a product's kitchen printer
+exports.updateProductPrinter = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { printer } = req.body;
+
+    if (!printer || !KITCHEN_PRINTERS.includes(printer)) {
+      return res.status(400).json({ message: "Invalid kitchen printer" });
+    }
+
+    const updatedProduct = await productsModel
+      .findByIdAndUpdate(
+        id,
+        { $set: { printer } },
+        { new: true, runValidators: true },
+      )
+      .populate("category");
+
+    if (!updatedProduct) {
+      return res.status(404).json({ message: "Product not found" });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "✅ Product printer updated successfully",
+      data: updatedProduct,
+    });
+  } catch (error) {
+    console.error("❌ Error in updateProductPrinter:", error);
+    return res.status(500).json({ message: error.message });
   }
 };
 

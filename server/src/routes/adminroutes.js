@@ -7,6 +7,7 @@ const {
   updatedfood,
   deletefood,
   reorderProducts,
+  updateProductPrinter,
   updateUserRole,
   addUser,
 } = require("../controller/admincontroller");
@@ -19,6 +20,12 @@ routes.put(
   validateJWT,
   requireRole("admin", "employee"),
   updatedfood,
+);
+routes.put(
+  "/updatefood-printer/:id",
+  validateJWT,
+  requireRole("admin"),
+  updateProductPrinter,
 );
 routes.delete("/deletefood/:id", validateJWT, requireRole("admin"), deletefood);
 routes.put("/reorder", validateJWT, requireRole("admin"), reorderProducts);

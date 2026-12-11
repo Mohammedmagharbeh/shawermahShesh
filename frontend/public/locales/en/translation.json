@@ -681,5 +681,10 @@
   "waiting_for_driver": "Waiting for Driver",
   "on_the_way": "On the Way",
   "ready_for_pickup": "Ready for Pickup",
-  "picked_up": "Picked Up"
+  "picked_up": "Picked Up",
+  "kitchen_printer": "Kitchen Printer",
+  "choose_printer": "Choose Printer",
+  "default_printer_hint": "Default based on current rules",
+  "printer_updated": "Product printer updated successfully",
+  "printer": "Printer"
 }

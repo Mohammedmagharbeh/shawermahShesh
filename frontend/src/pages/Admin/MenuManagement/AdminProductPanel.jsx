@@ -65,6 +65,7 @@ export default function AdminProductPanel() {
               selectedCategory={selectedCategory}
               setSelectedCategory={setSelectedCategory}
               categories={categories}
+              editingId={editingId}
               {...handlers}
             />
           </div>

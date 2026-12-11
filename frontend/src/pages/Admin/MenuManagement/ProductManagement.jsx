@@ -27,6 +27,13 @@ import { INITIAL_FORM_DATA } from "@/constants";
 import { useCategoryContext } from "@/contexts/CategoryContext";
 import ProductPriceMatrix from "./components/ProductPriceMatrix";
 import ProductAdditions from "./components/ProductAdditions";
+import {
+  KITCHEN_PRINTER_OPTIONS,
+  KITCHEN_PRINTER_IDS,
+  PRINTER_CONFIG,
+  getDefaultProductPrinter,
+} from "@/utils/thermalPrinter";
+import { Printer } from "lucide-react";
 
 const BASE_URL = import.meta.env.VITE_BASE_URL;
 
@@ -48,10 +55,15 @@ function ProductManagement({
 
   const [errors, setErrors] = useState({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [hasCustomPrinter, setHasCustomPrinter] = useState(false);
 
   useEffect(() => {
     fetchCategories();
   }, [fetchCategories]);
+
+  useEffect(() => {
+    setHasCustomPrinter(Boolean(editingId));
+  }, [editingId]);
 
   const validateForm = () => {
     const newErrors = {};
@@ -106,7 +118,11 @@ function ProductManagement({
     }
     setLoading(true);
     try {
-      const payload = buildPayload(formData);
+      const effectivePrinter =
+        formData.printer && KITCHEN_PRINTER_IDS.includes(formData.printer)
+          ? formData.printer
+          : getDefaultProductPrinter(editingId, formData.category);
+      const payload = buildPayload({ ...formData, printer: effectivePrinter });
       if (editingId) {
         const res = await axios.put(
           `${BASE_URL}/admin/updatefood/${editingId}`,
@@ -118,8 +134,9 @@ function ProductManagement({
             },
           },
         );
+        const updated = res.data?.data || res.data;
         setProducts((prev) =>
-          prev.map((p) => (p._id === editingId ? res.data.data : p)),
+          prev.map((p) => (p._id === editingId ? updated : p)),
         );
         setEditingId(null);
       } else {
@@ -129,9 +146,11 @@ function ProductManagement({
             authorization: `Bearer ${user.token}`,
           },
         });
-        setProducts((prev) => [res.data, ...prev]);
+        const created = res.data?.data || res.data;
+        setProducts((prev) => [created, ...prev]);
       }
       setFormData(INITIAL_FORM_DATA);
+      setHasCustomPrinter(false);
       setHasSubmitted(false);
       setErrors({});
       toast.success(editingId ? t("product_updated") : t("product_added"));
@@ -284,13 +303,19 @@ function ProductManagement({
 
           <div className="h-px bg-border" />
 
-          {/* Category & Image */}
+          {/* Category & Printer */}
           <div className="space-y-2">
             <Label>{t("category")}</Label>
             <Select
               value={formData.category}
               onValueChange={(value) =>
-                setFormData({ ...formData, category: value })
+                setFormData((prev) => ({
+                  ...prev,
+                  category: value,
+                  ...(!editingId && !hasCustomPrinter
+                    ? { printer: getDefaultProductPrinter(null, value) }
+                    : {}),
+                }))
               }
             >
               <SelectTrigger>
@@ -304,6 +329,57 @@ function ProductManagement({
                 ))}
               </SelectContent>
             </Select>
+          </div>
+
+          <div className="space-y-2">
+            <Label className="flex items-center gap-1.5">
+              <Printer className="w-4 h-4 text-muted-foreground" />
+              <span>{t("kitchen_printer", "طابعة التحضير (المطبخ)")}</span>
+            </Label>
+            {(() => {
+              const defaultPrinterId = getDefaultProductPrinter(
+                editingId,
+                formData.category,
+              );
+              const selectedPrinterId =
+                formData.printer && KITCHEN_PRINTER_IDS.includes(formData.printer)
+                  ? formData.printer
+                  : defaultPrinterId;
+              const defaultPrinterName =
+                PRINTER_CONFIG.printers[defaultPrinterId]?.name || defaultPrinterId;
+
+              return (
+                <>
+                  <Select
+                    value={selectedPrinterId}
+                    onValueChange={(value) => {
+                      setHasCustomPrinter(true);
+                      setFormData((prev) => ({ ...prev, printer: value }));
+                    }}
+                  >
+                    <SelectTrigger>
+                      <SelectValue
+                        placeholder={t("choose_printer", "اختر الطابعة")}
+                      />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {KITCHEN_PRINTER_OPTIONS.map((printer) => (
+                        <SelectItem key={printer.id} value={printer.id}>
+                          {printer.name} ({printer.ip})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">
+                    {t(
+                      "default_printer_hint",
+                      "الافتراضي حسب إعدادات التصنيف الحالية",
+                    )}
+                    : <span className="font-medium">{defaultPrinterName}</span>
+                  </p>
+                </>
+              );
+            })()}
           </div>
 
           <div className="space-y-2">
@@ -359,6 +435,7 @@ function ProductManagement({
                 variant="outline"
                 onClick={() => {
                   setEditingId(null);
+                  setHasCustomPrinter(false);
                   setFormData(INITIAL_FORM_DATA);
                 }}
                 className="flex-1"

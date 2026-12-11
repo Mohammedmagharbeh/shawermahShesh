@@ -13,6 +13,7 @@ export default function ProductsList({
   setProducts,
   setFormData,
   setEditingId,
+  editingId,
   loading,
   error,
   selectedCategory,
@@ -89,6 +90,7 @@ export default function ProductsList({
               setProducts={setProducts}
               setFormData={setFormData}
               setEditingId={setEditingId}
+              editingId={editingId}
             />
           ))}
         </div>

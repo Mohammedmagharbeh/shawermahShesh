@@ -134,10 +134,11 @@ router.get(
 );
 
 // 3. Confirm physical pickup from branch (Order -> Shipped, Driver -> on_delivery, generates OTP)
+// Allowed for rider (self) as well as dispatch staff (admin, employee, cashier) handing over to driver
 router.post(
   "/confirm-pickup",
   validateJWT,
-  requireRole("rider", "admin"),
+  requireRole("rider", "admin", "employee", "cashier"),
   confirmPickup
 );
 

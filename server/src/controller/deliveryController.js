@@ -266,7 +266,7 @@ exports.getDeliveryQueue = async (req, res) => {
     })
       .populate(
         "products.productId",
-        "name image basePrice category additions prices discount",
+        "name image basePrice category additions prices discount printer",
       )
       .populate("userId", "name username phone")
       .populate("shippingAddress")
@@ -280,7 +280,7 @@ exports.getDeliveryQueue = async (req, res) => {
     })
       .populate(
         "products.productId",
-        "name image basePrice category additions prices discount",
+        "name image basePrice category additions prices discount printer",
       )
       .populate("userId", "name username phone")
       .populate("shippingAddress")
@@ -567,22 +567,31 @@ exports.assignOrderToDriver = async (req, res) => {
 
 /**
  * 3. POST /api/delivery/confirm-pickup
- * Driver confirms physical pickup from branch
- * Body: { orderId } (optional if rider is already assigned)
- * Accessible by: rider
+ * Driver confirms physical pickup from branch, or dispatch staff (admin/employee/cashier) confirms handover to driver
+ * Body: { orderId, riderId }
+ * Accessible by: rider, admin, employee, cashier
  */
 exports.confirmPickup = async (req, res) => {
   try {
     const callerId = req.user._id || req.user.id;
     const caller = await User.findById(callerId);
 
-    if (!caller || !["rider", "admin"].includes(caller.role)) {
+    if (
+      !caller ||
+      !["rider", "admin", "employee", "cashier"].includes(caller.role)
+    ) {
       return res.status(403).json({ success: false, message: "غير مصرح لك" });
     }
 
-    // Allow admin to act on behalf of a rider if riderId is passed
+    // Allow dispatch staff (admin, employee, cashier) to act on behalf of a rider if riderId is passed
+    const isStaff = ["admin", "employee", "cashier"].includes(caller.role);
+    if (isStaff && caller.role !== "admin" && !req.body.riderId) {
+      return res
+        .status(400)
+        .json({ success: false, message: "معرف السائق مطلوب" });
+    }
     const targetRiderId =
-      caller.role === "admin" && req.body.riderId ? req.body.riderId : callerId;
+      isStaff && req.body.riderId ? req.body.riderId : callerId;
     const rider = await User.findById(targetRiderId);
     if (!rider) {
       return res
@@ -949,7 +958,7 @@ exports.qrCheckIn = async (req, res) => {
 
       if (io) {
         const populatedOrd = await Order.findById(ord._id)
-          .populate("products.productId", "name image basePrice")
+          .populate("products.productId", "name image basePrice category printer")
           .populate("userId", "name username phone")
           .populate("shippingAddress");
         io.emit("updatedOrder", populatedOrd || ord);
@@ -1066,7 +1075,7 @@ exports.riderLogout = async (req, res) => {
 
       if (io) {
         const populatedOrd = await Order.findById(ord._id)
-          .populate("products.productId", "name image basePrice")
+          .populate("products.productId", "name image basePrice category printer")
           .populate("userId", "name username phone")
           .populate("shippingAddress");
         io.emit("updatedOrder", populatedOrd || ord);
@@ -1158,7 +1167,7 @@ exports.manualCheckIn = async (req, res) => {
       // Notify clients that order has been reverted back to unassigned queue
       if (io) {
         const populatedOrd = await Order.findById(ord._id)
-          .populate("products.productId", "name image basePrice")
+          .populate("products.productId", "name image basePrice category printer")
           .populate("userId", "name username phone")
           .populate("shippingAddress");
         io.emit("updatedOrder", populatedOrd || ord);
@@ -1288,7 +1297,7 @@ exports.unassignOrder = async (req, res) => {
     }
 
     const populatedOrder = await Order.findById(order._id)
-      .populate("products.productId", "name image basePrice")
+      .populate("products.productId", "name image basePrice category printer")
       .populate("userId", "name username phone")
       .populate("shippingAddress");
 

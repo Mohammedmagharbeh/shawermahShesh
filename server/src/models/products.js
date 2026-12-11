@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { KITCHEN_PRINTERS } = require("../constants");
 
 const productSchema = new mongoose.Schema(
   {
@@ -62,6 +63,11 @@ const productSchema = new mongoose.Schema(
     
     inStock: { type: Boolean, default: true },
     position: { type: Number, default: 0 },
+    printer: {
+      type: String,
+      enum: [...KITCHEN_PRINTERS, null],
+      default: null,
+    },
   },
   { timestamps: true }
 );

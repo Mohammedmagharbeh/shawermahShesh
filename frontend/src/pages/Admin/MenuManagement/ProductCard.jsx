@@ -1,22 +1,81 @@
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Edit2, Trash2 } from "lucide-react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Edit2, Printer, Trash2 } from "lucide-react";
 import product_placeholder from "@/assets/product_placeholder.jpeg";
 import { useTranslation } from "react-i18next";
 import axios from "axios";
 import toast from "react-hot-toast";
 import { useUser } from "@/contexts/UserContext";
+import {
+  KITCHEN_PRINTER_OPTIONS,
+  KITCHEN_PRINTER_IDS,
+  getDefaultProductPrinter,
+} from "@/utils/thermalPrinter";
 
 export default function ProductCard({
   product,
   setProducts,
   setFormData,
   setEditingId,
+  editingId,
 }) {
   const { t } = useTranslation();
   const selectedLanguage = localStorage.getItem("i18nextLng") || "ar";
   const { user } = useUser();
+  const [updatingPrinter, setUpdatingPrinter] = useState(false);
+
+  const productCategoryId =
+    typeof product.category === "object" && product.category?._id
+      ? product.category._id
+      : product.category || "";
+
+  const currentPrinterId =
+    product.printer && KITCHEN_PRINTER_IDS.includes(product.printer)
+      ? product.printer
+      : getDefaultProductPrinter(product._id, productCategoryId);
+
+  const handlePrinterChange = async (newPrinter) => {
+    if (!newPrinter || newPrinter === currentPrinterId) return;
+    setUpdatingPrinter(true);
+    try {
+      const res = await axios.put(
+        `${import.meta.env.VITE_BASE_URL}/admin/updatefood-printer/${product._id}`,
+        { printer: newPrinter },
+        {
+          headers: {
+            "Content-Type": "application/json",
+            authorization: `Bearer ${user.token}`,
+          },
+        },
+      );
+      const updated = res.data?.data;
+      setProducts((prev) =>
+        prev.map((p) =>
+          p._id === product._id
+            ? { ...(updated || p), printer: newPrinter }
+            : p,
+        ),
+      );
+      if (editingId === product._id) {
+        setFormData((prev) => ({ ...prev, printer: newPrinter }));
+      }
+      toast.success(t("printer_updated", "تم تحديث طابعة المنتج بنجاح"));
+    } catch (error) {
+      console.error(error);
+      toast.error(error.response?.data?.message || t("submit_error"));
+    } finally {
+      setUpdatingPrinter(false);
+    }
+  };
 
   const getDisplayPrice = () => {
     if (product.hasProteinChoices || product.hasTypeChoices)
@@ -90,6 +149,16 @@ export default function ProductCard({
           typeof data.category === "object" && data.category?._id
             ? data.category._id
             : data.category || "",
+
+        printer:
+          data.printer && KITCHEN_PRINTER_IDS.includes(data.printer)
+            ? data.printer
+            : getDefaultProductPrinter(
+                data._id,
+                typeof data.category === "object" && data.category?._id
+                  ? data.category._id
+                  : data.category || "",
+              ),
 
         // Booleans
         isSpicy: Boolean(data.isSpicy),
@@ -198,7 +267,31 @@ export default function ProductCard({
           {product.description?.[selectedLanguage]}
         </p>
 
-        <div className="flex gap-2 mt-2 pt-2 border-t border-border/50">
+        {/* Quick Kitchen Printer Selector */}
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/40">
+          <span className="text-xs text-muted-foreground flex items-center gap-1 shrink-0">
+            <Printer className="w-3.5 h-3.5" />
+            <span>{t("printer", "الطابعة")}:</span>
+          </span>
+          <Select
+            value={currentPrinterId}
+            onValueChange={handlePrinterChange}
+            disabled={updatingPrinter}
+          >
+            <SelectTrigger className="h-8 text-xs flex-1 min-w-0">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {KITCHEN_PRINTER_OPTIONS.map((printer) => (
+                <SelectItem key={printer.id} value={printer.id} className="text-xs">
+                  {printer.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="flex gap-2 mt-1 pt-2 border-t border-border/50">
           <Button
             onClick={handleEdit}
             variant="outline"

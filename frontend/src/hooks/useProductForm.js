@@ -50,6 +50,7 @@ export default function useProductForm(formData, setFormData) {
       additionCategories: formData.additionCategories || [],
       image: formData.image,
       category: formData.category,
+      ...(formData.printer ? { printer: formData.printer } : {}),
       isSpicy: Boolean(formData.isSpicy),
       hasTypeChoices: !!formData.hasTypeChoices,
       hasProteinChoices: !!formData.hasProteinChoices,

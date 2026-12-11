@@ -89,6 +89,41 @@ export const CATEGORY_PRINTER_MAPPING = {
   cafe: ["6a4fb60b6774757996012c41"], // كافية وحلويات شيش
 };
 
+export const KITCHEN_PRINTER_IDS = ["shawermah", "burger", "snack", "cafe"];
+
+export const KITCHEN_PRINTER_OPTIONS = KITCHEN_PRINTER_IDS.map((id) => ({
+  id,
+  name: PRINTER_CONFIG.printers[id].name,
+  badge: PRINTER_CONFIG.printers[id].badge,
+  ip: PRINTER_CONFIG.printers[id].ip,
+}));
+
+/**
+ * Returns the default kitchen printer ID for a product based on the current
+ * override & category rules (product override -> category mapping -> "shawermah").
+ */
+export function getDefaultProductPrinter(productId, categoryId) {
+  const prodId = productId ? String(productId) : null;
+  if (prodId && PRODUCT_PRINTER_OVERRIDES[prodId]) {
+    return PRODUCT_PRINTER_OVERRIDES[prodId];
+  }
+
+  const catId = categoryId ? String(categoryId) : null;
+  if (catId) {
+    if (CATEGORY_PRINTER_MAPPING.snack.includes(catId)) {
+      return "snack";
+    }
+    if (CATEGORY_PRINTER_MAPPING.burger.includes(catId)) {
+      return "burger";
+    }
+    if (CATEGORY_PRINTER_MAPPING.cafe.includes(catId)) {
+      return "cafe";
+    }
+  }
+
+  return "shawermah";
+}
+
 /**
  * Extracts product ID from an order item
  */
@@ -134,31 +169,19 @@ export function getItemCategoryId(item) {
 
 /**
  * Classifies an item into: "snack", "burger", "cafe", or "shawermah" (default)
- * Strictly based on product overrides and category IDs.
+ * Uses the product's saved printer setting first, falling back to default rules.
  */
 export function classifyItem(item) {
-  // 1. Check specific product overrides first
+  // 1. Explicit printer saved on product
+  const explicitPrinter = item?.productId?.printer || item?.printer;
+  if (explicitPrinter && KITCHEN_PRINTER_IDS.includes(explicitPrinter)) {
+    return explicitPrinter;
+  }
+
+  // 2. Fallback to product-specific overrides and category mapping
   const prodId = getItemProductId(item);
-  if (prodId && PRODUCT_PRINTER_OVERRIDES[prodId]) {
-    return PRODUCT_PRINTER_OVERRIDES[prodId];
-  }
-
-  // 2. Check category mapping
   const catId = getItemCategoryId(item);
-  if (catId) {
-    if (CATEGORY_PRINTER_MAPPING.snack.includes(catId)) {
-      return "snack";
-    }
-    if (CATEGORY_PRINTER_MAPPING.burger.includes(catId)) {
-      return "burger";
-    }
-    if (CATEGORY_PRINTER_MAPPING.cafe.includes(catId)) {
-      return "cafe";
-    }
-    return "shawermah";
-  }
-
-  return "shawermah";
+  return getDefaultProductPrinter(prodId, catId);
 }
 
 /**

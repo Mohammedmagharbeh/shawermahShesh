@@ -219,6 +219,7 @@ export const INITIAL_FORM_DATA = {
   enDescription: "",
   image: "",
   category: "",
+  printer: "",
   isSpicy: false,
   inStock: false,
   hasTypeChoices: false,

@@ -701,5 +701,10 @@
   "waiting_for_driver": "بانتظار السائق",
   "on_the_way": "طلبك في الطريق",
   "ready_for_pickup": "جاهز للاستلام",
-  "picked_up": "تم الاستلام"
+  "picked_up": "تم الاستلام",
+  "kitchen_printer": "طابعة التحضير (المطبخ)",
+  "choose_printer": "اختر الطابعة",
+  "default_printer_hint": "الافتراضي حسب التصنيف الحالي",
+  "printer_updated": "تم تحديث طابعة المنتج بنجاح",
+  "printer": "الطابعة"
 }

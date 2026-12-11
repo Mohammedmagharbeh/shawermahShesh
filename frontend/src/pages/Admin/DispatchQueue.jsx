@@ -3193,7 +3193,7 @@ export default function DispatchQueue() {
         order._id,
         user.token,
         riderId,
-        {},
+        false,
       );
       if (res?.success) {
         toast.success(
@@ -3201,6 +3201,7 @@ export default function DispatchQueue() {
         );
         setSelectedOrderForModal(null);
         fetchQueueData();
+        await printOrderInvoice(res.order || order);
       }
     } catch (error) {
       console.error("Handover error:", error);
@@ -3211,7 +3212,14 @@ export default function DispatchQueue() {
   };
 
   // Direct branch pickup order completion at counter
-  const handleCompletePickup = async (orderId) => {
+  const handleCompletePickup = async (orderOrId) => {
+    const orderObj =
+      typeof orderOrId === "object" && orderOrId !== null
+        ? orderOrId
+        : orders.find((o) => o._id === orderOrId);
+    const orderId = orderObj?._id || orderOrId;
+    if (!orderId) return;
+
     setCompletingOrderId(orderId);
     try {
       const res = await deliveryService.completePickupOrder(orderId, user.token);
@@ -3219,6 +3227,10 @@ export default function DispatchQueue() {
         toast.success(res.message || "تم تسليم الطلب للعميل بنجاح ✅");
         setSelectedOrderForModal(null);
         fetchQueueData();
+        const orderToPrint = res.order || orderObj;
+        if (orderToPrint) {
+          await printOrderInvoice(orderToPrint);
+        }
       }
     } catch (error) {
       console.error("Complete pickup error:", error);
@@ -4343,7 +4355,7 @@ export default function DispatchQueue() {
                       </span>
                     </div>
 
-                    {/* Zone 3 (Left): Primary Action Button & Icon-Only Print */}
+                    {/* Zone 3 (Left): Primary Action Button */}
                     <div className="flex items-center gap-2 flex-shrink-0">
                       {/* Action: Active Unassigned Delivery -> 1-Click FIFO Assign */}
                       {!isCompleted && !isPickup && !isAssigned && (
@@ -4417,7 +4429,7 @@ export default function DispatchQueue() {
                           size="sm"
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleCompletePickup(order._id);
+                            handleCompletePickup(order);
                           }}
                           disabled={completingOrderId === order._id}
                           className="bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs h-8 px-2.5 rounded-lg shadow-xs flex items-center gap-1 whitespace-nowrap"
@@ -4426,19 +4438,6 @@ export default function DispatchQueue() {
                           <span>تسليم للعميل ✔️</span>
                         </Button>
                       )}
-
-                      {/* Icon-Only Print Button */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          printOrderInvoice(order);
-                        }}
-                        title="طباعة الفاتورة"
-                        className="w-8 h-8 rounded-lg border border-gray-200 hover:border-red-300 bg-white hover:bg-red-50 text-gray-600 hover:text-red-600 flex items-center justify-center transition-colors flex-shrink-0"
-                      >
-                        <Printer className="w-4 h-4" />
-                      </button>
                     </div>
                   </div>
                 );
@@ -5073,7 +5072,7 @@ export default function DispatchQueue() {
                         </div>
                       </div>
                       <Button
-                        onClick={() => handleCompletePickup(currentModalOrder._id)}
+                        onClick={() => handleCompletePickup(currentModalOrder)}
                         disabled={completingOrderId === currentModalOrder._id}
                         className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm rounded-xl h-10 px-5 shadow-sm whitespace-nowrap"
                       >
@@ -5333,7 +5332,7 @@ export default function DispatchQueue() {
                   <div className="flex items-center gap-2">
                     {!isFinalState && isPickup && (
                       <Button
-                        onClick={() => handleCompletePickup(currentModalOrder._id)}
+                        onClick={() => handleCompletePickup(currentModalOrder)}
                         disabled={completingOrderId === currentModalOrder._id}
                         className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl h-9"
                       >
