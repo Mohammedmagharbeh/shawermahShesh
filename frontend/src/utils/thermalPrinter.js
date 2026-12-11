@@ -765,9 +765,15 @@ function clearRecentlyPrinted(orderKey) {
 }
 
 async function claimOrderPrintOnServer(orderId, scope, explicitToken) {
-  if (!orderId || !API_BASE) return { claimed: true, fallback: true };
+  if (!orderId || !API_BASE) {
+    console.warn("[ThermalPrint] Skipping server print lock (missing orderId or API_BASE).", { orderId, API_BASE });
+    return { claimed: true, fallback: true };
+  }
   const token = getAuthToken(explicitToken);
-  if (!token) return { claimed: true, fallback: true };
+  if (!token) {
+    console.warn("[ThermalPrint] Missing auth token when claiming server print lock; falling back to local lock.");
+    return { claimed: true, fallback: true };
+  }
 
   try {
     const res = await fetch(`${API_BASE}/order/${orderId}/claim-print`, {
@@ -781,14 +787,18 @@ async function claimOrderPrintOnServer(orderId, scope, explicitToken) {
     });
     if (res.status === 404) {
       // Fail-open if backend hasn't been restarted with claim-print route yet
+      console.warn("[ThermalPrint] Backend /claim-print returned 404 — deploy/restart server so multiple PCs cannot double-print.");
       return { claimed: true, fallback: true };
     }
     if (!res.ok) {
+      console.warn(`[ThermalPrint] /claim-print returned HTTP ${res.status}; falling back to local lock.`);
       return { claimed: true, fallback: true };
     }
     const data = await res.json();
+    console.log(`[ThermalPrint] Server claim-print (${scope}) for ${orderId}:`, data);
     return { claimed: Boolean(data?.claimed) };
   } catch (e) {
+    console.warn("[ThermalPrint] /claim-print request failed:", e?.message || e);
     return { claimed: true, fallback: true };
   }
 }
@@ -1082,7 +1092,7 @@ export async function checkPrintAgentStatus() {
   try {
     const res = await fetch(`${PRINTER_CONFIG.agentUrl}/api/status`, {
       method: "GET",
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(5000),
     });
     if (res.ok) {
       const data = await res.json();

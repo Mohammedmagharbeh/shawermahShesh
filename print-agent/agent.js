@@ -172,18 +172,23 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: "50mb" }));
 
-// 1. Status Endpoint
+// 1. Status Endpoint (checks all printers in parallel for fast response)
 app.get("/api/status", async (req, res) => {
-  const printerStatus = {};
-  for (const [key, p] of Object.entries(config.printers)) {
-    const isOnline = await testPrinterConnection(p.ip, p.port || 9100);
-    printerStatus[key] = {
-      name: p.name,
-      ip: p.ip,
-      port: p.port || 9100,
-      online: isOnline,
-    };
-  }
+  const entries = await Promise.all(
+    Object.entries(config.printers).map(async ([key, p]) => {
+      const isOnline = await testPrinterConnection(p.ip, p.port || 9100);
+      return [
+        key,
+        {
+          name: p.name,
+          ip: p.ip,
+          port: p.port || 9100,
+          online: isOnline,
+        },
+      ];
+    }),
+  );
+  const printerStatus = Object.fromEntries(entries);
 
   const deviceCashierIp = config.deviceCashierIp || config.printers.cashier?.ip || "192.168.1.54";
 

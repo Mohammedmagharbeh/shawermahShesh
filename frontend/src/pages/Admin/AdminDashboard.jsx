@@ -250,22 +250,16 @@ function AdminDashboard() {
     }
   };
 
-  const handleStatusChange = (orderId, newStatus) => {
+  const handleStatusChange = async (orderId, newStatus) => {
     const updatePayload = { status: newStatus };
     if (newStatus === "Confirmed" && (user?.name || user?.username)) {
       updatePayload.confirmedBy = user.name || user.username;
     }
-    updateOrder(orderId, updatePayload);
+    const updated = await updateOrder(orderId, updatePayload);
 
-    // ✅ طباعة حرارية تلقائية صامتة على شبكة الطابعات
-    if (newStatus === "Confirmed") {
-      const orderToPrint = orders.find((o) => o._id === orderId);
-      if (orderToPrint) {
-        autoPrintOrder(
-          { ...orderToPrint, status: "Confirmed" },
-          { token: user?.token },
-        );
-      }
+    // ✅ طباعة حرارية احتياطية فقط إذا كان Socket غير متصل (وإلا يتكفل حدث autoPrintOrder بالطباعة مرة واحدة)
+    if (updated && newStatus === "Confirmed" && !socket.connected) {
+      autoPrintOrder(updated, { token: user?.token });
     }
   };
 
@@ -540,20 +534,19 @@ function AdminDashboard() {
                     </DialogHeader>
                     <div className="flex gap-2 mt-4 justify-end">
                       <Button
-                        onClick={() => {
+                        onClick={async () => {
                           stopSound();
                           const payload = { status: "Confirmed" };
                           if (user?.name || user?.username)
                             payload.confirmedBy = user.name || user.username;
-                          updateOrder(o._id, payload);
-                          // ✅ طباعة حرارية تلقائية صامتة على شبكة الطابعات
-                          autoPrintOrder(
-                            { ...o, status: "Confirmed" },
-                            { token: user?.token },
-                          );
                           setIncomingOrder((prev) =>
                             prev.filter((ord) => ord._id !== o._id),
                           );
+                          const updated = await updateOrder(o._id, payload);
+                          // ✅ طباعة حرارية احتياطية فقط إذا كان Socket غير متصل
+                          if (updated && !socket.connected) {
+                            autoPrintOrder(updated, { token: user?.token });
+                          }
                         }}
                       >
                         {t("accept")}
