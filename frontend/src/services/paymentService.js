@@ -74,6 +74,7 @@ export const initiateMontyPayPayment = async ({
   saveCard,
    promoCode,        // ✅ جديد
   discountAmount,   // ✅ جديد
+  idempotencyKey,
 }) => {
   try {
     const amountValidation = validatePaymentAmount(orderSummary.total);
@@ -107,6 +108,7 @@ export const initiateMontyPayPayment = async ({
         discountAmount: discountAmount || 0,    // ✅ جديد
       }),
       saveCard: saveCard !== false, // Default to true unless explicitly false
+      ...(idempotencyKey ? { idempotencyKey } : {}),
     };
 
     const { data } = await apiClient.post(API_ENDPOINTS.MONTYPAY_SESSION, payload);
@@ -161,7 +163,14 @@ export const initiateZainCashPayment = async ({ orderSummary, phone }) => {
  * @param {Object} params - Confirmation parameters
  * @returns {Promise<Object>} - API response
  */
-export const confirmZainCashPayment = async ({ orderSummary, phone, otp, orderId, orderData }) => {
+export const confirmZainCashPayment = async ({
+  orderSummary,
+  phone,
+  otp,
+  orderId,
+  orderData,
+  idempotencyKey,
+}) => {
   try {
     if (!otp || otp.length < 4) {
       throw new Error("Valid OTP is required");
@@ -174,6 +183,7 @@ export const confirmZainCashPayment = async ({ orderSummary, phone, otp, orderId
       orderId: orderId || null,
       // Full order data so the server can create the order after payment confirmation
       orderData: orderData || null,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
     };
 
     const { data } = await apiClient.post(
@@ -282,6 +292,7 @@ export const initiateRecurringPayment = async ({
   token,
   promoCode,        // ✅ جديد
   discountAmount,   // ✅ جديد
+  idempotencyKey,
 }) => {
   try {
     if (!token) throw new Error("Authentication token is required");
@@ -291,6 +302,7 @@ export const initiateRecurringPayment = async ({
     const payload = {
       amount: orderSummary.total,
       savedCardId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
       orderData: sanitizeObject({
         products: cart.products.map((p) => ({
           productId: p.productId._id,
@@ -315,11 +327,10 @@ export const initiateRecurringPayment = async ({
       headers: { authorization: `Bearer ${token}` }
     });
 
-    if (!data.success) throw new Error(data.reason || "Recurring payment failed");
+    if (!data.success) throw new Error(data.error || data.reason || "Recurring payment failed");
 
     return {
       dbOrderId: data.dbOrderId,
-      redirectUrl: data.redirect_url,
     };
   } catch (error) {
     console.error("Recurring payment error:", error);

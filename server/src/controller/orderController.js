@@ -7,6 +7,12 @@ const Cart = require("../models/cart");
 const mongoose = require("mongoose");
 const { recordPromoUsage } = require("./promoCodeController");
 const {
+  normalizeNonEmptyString,
+  isOrderIdentityDuplicateError,
+  findExistingOrder,
+  createOrderWithSeqRetry,
+} = require("../utils/idempotentOrder");
+const {
   sendToUser,
   ORDER_STATUS_MESSAGES,
   getOrderStatusPushMessage,
@@ -348,7 +354,29 @@ exports.createOrderLogic = async ({
   discountAmount,
   io,
   _id,
+  idempotencyKey,
+  skipStockCheck = false,
 }) => {
+  const normalizedTxId = normalizeNonEmptyString(transactionId);
+  const normalizedIdempotencyKey = normalizeNonEmptyString(idempotencyKey);
+
+  // Fast idempotency check before doing product/user lookups or sequence increments
+  const preExistingOrder = await findExistingOrder({
+    orderId: _id,
+    idempotencyKey: normalizedIdempotencyKey,
+    transactionId: normalizedTxId,
+  });
+  if (preExistingOrder) {
+    return preExistingOrder.populate([
+      {
+        path: "products.productId",
+        populate: { path: "category" },
+      },
+      { path: "userId" },
+      { path: "shippingAddress" },
+    ]);
+  }
+
   // basic validation
   if (
     !userId ||
@@ -385,10 +413,12 @@ exports.createOrderLogic = async ({
     throw new Error(`Products not found: ${missing.join(", ")}`);
   }
 
-  // check out of stock products
-  const outOfStock = dbProducts.filter((p) => p.inStock === false);
-  if (outOfStock.length) {
-    throw new Error(`One or more products are out of stock: ${outOfStock.map(p => p.name?.en || p.name?.ar || "Unknown").join(", ")}`);
+  // check out of stock products (skipped when payment was already captured)
+  if (!skipStockCheck) {
+    const outOfStock = dbProducts.filter((p) => p.inStock === false);
+    if (outOfStock.length) {
+      throw new Error(`One or more products are out of stock: ${outOfStock.map(p => p.name?.en || p.name?.ar || "Unknown").join(", ")}`);
+    }
   }
 
   // helper: get addition price from product by _id or by name if needed
@@ -453,7 +483,7 @@ exports.createOrderLogic = async ({
     // if flat (sandwich: x, meal: y)
     if (selectedType && matchedProduct.prices?.[selectedType] != null) {
       return Number(matchedProduct.prices[selectedType]);
-    } else if (selectedProtein) {
+    } else if (selectedProtein && matchedProduct.prices?.[selectedProtein] != null) {
       return Number(matchedProduct.prices[selectedProtein]);
     }
     // fallback to basePrice
@@ -559,7 +589,7 @@ exports.createOrderLogic = async ({
     payment: {
       status: paymentStatus || "unpaid",
       method: paymentMethod || null,
-      transactionId: transactionId || null,
+      transactionId: normalizedTxId,
       paidAt: paidAt || null,
     },
     orderType,
@@ -572,8 +602,33 @@ exports.createOrderLogic = async ({
   if (_id) {
     orderPayload._id = _id;
   }
+  if (normalizedIdempotencyKey) {
+    orderPayload.idempotencyKey = normalizedIdempotencyKey;
+  }
 
-  const newOrder = await Order.create(orderPayload);
+  let newOrder;
+  try {
+    newOrder = await createOrderWithSeqRetry(Order, orderPayload);
+  } catch (createErr) {
+    if (isOrderIdentityDuplicateError(createErr)) {
+      const existingOrder = await findExistingOrder({
+        orderId: _id,
+        idempotencyKey: normalizedIdempotencyKey,
+        transactionId: normalizedTxId,
+      });
+      if (existingOrder) {
+        return existingOrder.populate([
+          {
+            path: "products.productId",
+            populate: { path: "category" },
+          },
+          { path: "userId" },
+          { path: "shippingAddress" },
+        ]);
+      }
+    }
+    throw createErr;
+  }
 
   // populate for response
   const populatedOrder = await newOrder.populate([
@@ -618,8 +673,11 @@ exports.createOrderLogic = async ({
 exports.createOrder = async (req, res) => {
   try {
     const io = req.app.get("io");
+    const idempotencyKey =
+      req.body?.idempotencyKey || req.get("Idempotency-Key") || null;
     const populatedOrder = await exports.createOrderLogic({
       ...req.body,
+      idempotencyKey,
       io,
     });
     return res.status(201).json({ success: true, data: populatedOrder });

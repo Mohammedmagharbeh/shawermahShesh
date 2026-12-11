@@ -10,8 +10,48 @@ const checkoutSessionSchema = new mongoose.Schema(
     },
     paymentGateway: {
       type: String,
-      enum: ["montypay", "zaincash"],
+      enum: ["montypay", "zaincash", "orange_money"],
       default: "montypay",
+    },
+    status: {
+      type: String,
+      enum: [
+        "initiating",
+        "pending",
+        "processing",
+        "paid_pending_order",
+        "completed",
+        "failed",
+      ],
+      default: "pending",
+    },
+    processingStartedAt: {
+      type: Date,
+      default: null,
+    },
+    orderId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "orders",
+      default: null,
+    },
+    idempotencyKey: {
+      type: String,
+    },
+    transactionId: {
+      type: String,
+      default: null,
+    },
+    gatewaySessionResponse: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+    otpConfirmed: {
+      type: Boolean,
+      default: false,
+    },
+    lastError: {
+      type: String,
+      default: null,
     },
     // TTL index: 2 hours. Abandoned or unconfirmed sessions are purged automatically.
     createdAt: {
@@ -21,6 +61,14 @@ const checkoutSessionSchema = new mongoose.Schema(
     },
   },
   { timestamps: true },
+);
+
+checkoutSessionSchema.index(
+  { idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $type: "string" } },
+  },
 );
 
 module.exports = mongoose.model("CheckoutSession", checkoutSessionSchema);

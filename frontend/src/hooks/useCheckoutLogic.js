@@ -1,4 +1,11 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+
+const generateIdempotencyKey = () => {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+};
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useCart } from "@/contexts/CartContext";
 import { useUser } from "@/contexts/UserContext";
@@ -38,6 +45,11 @@ export const useCheckoutLogic = (t) => {
 
   // Saved Cards state
   const [savedCards, setSavedCards] = useState([]);
+
+  // Synchronous submission lock & per-attempt idempotency keys (prevents double-clicks/Enter races)
+  const submittingRef = useRef(false);
+  const montyPayAttemptKeyRef = useRef(generateIdempotencyKey());
+  const cliqAttemptKeyRef = useRef(generateIdempotencyKey());
 
   useEffect(() => {
     const loadCards = async () => {
@@ -286,7 +298,35 @@ export const useCheckoutLogic = (t) => {
   [user?.token],
 );
 
-const handleMontyPayFlow = useCallback(async () => {
+  // Rotate MontyPay attempt key when checkout selections change, and reset lock on bfcache restore
+  useEffect(() => {
+    montyPayAttemptKeyRef.current = generateIdempotencyKey();
+  }, [
+    cart.products,
+    formState.orderType,
+    formState.selectedArea?._id,
+    formState.paymentMethod,
+    formState.savedCardId,
+    appliedPromo?.code,
+  ]);
+
+  useEffect(() => {
+    cliqAttemptKeyRef.current = generateIdempotencyKey();
+  }, [formState.otp, formState.cliqPhone]);
+
+  useEffect(() => {
+    const handlePageShow = (event) => {
+      if (event.persisted) {
+        submittingRef.current = false;
+        setIsSubmitting(false);
+        montyPayAttemptKeyRef.current = generateIdempotencyKey();
+      }
+    };
+    window.addEventListener("pageshow", handlePageShow);
+    return () => window.removeEventListener("pageshow", handlePageShow);
+  }, []);
+
+  const handleMontyPayFlow = useCallback(async () => {
   if (formState.savedCardId) {
     const result = await PaymentService.montyPayRecurring({
       cart,
@@ -297,16 +337,15 @@ const handleMontyPayFlow = useCallback(async () => {
       token: user?.token,
       promoCode: appliedPromo?.code || null,
       discountAmount: orderSummary.promoDiscountAmount || 0,
+      idempotencyKey: montyPayAttemptKeyRef.current,
     });
 
-    if (result?.redirectUrl) {
-      window.location.href = result.redirectUrl;
-      return;
+    if (!result?.dbOrderId) {
+      throw new Error("Recurring payment did not complete directly");
     }
 
-    if (result?.dbOrderId) {
-      navigate(`/success?dbOrderId=${result.dbOrderId}`);
-    }
+    navigate(`/success?dbOrderId=${result.dbOrderId}`);
+    return;
   } else {
     const redirectUrl = await PaymentService.montyPay({
       cart,
@@ -316,6 +355,7 @@ const handleMontyPayFlow = useCallback(async () => {
       isTestMode,
       promoCode: appliedPromo?.code || null,
       discountAmount: orderSummary.promoDiscountAmount || 0,
+      idempotencyKey: montyPayAttemptKeyRef.current,
     });
     window.location.href = redirectUrl;
   }
@@ -392,6 +432,7 @@ const handleMontyPayFlow = useCallback(async () => {
 // }, [cart, formState, user, orderSummary, isTestMode, appliedPromo, navigate]);
   
   const handleZainCashFlow = useCallback(async () => {
+    cliqAttemptKeyRef.current = generateIdempotencyKey();
     setFormState((prev) => ({
       ...prev,
       cliqStep: CLIQ_STEPS.PHONE_INPUT,
@@ -400,6 +441,8 @@ const handleMontyPayFlow = useCallback(async () => {
   }, []);
 
   const sendCliqOtp = useCallback(async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setIsSubmitting(true);
     try {
       await PaymentService.zainCash.initiate({
@@ -411,11 +454,14 @@ const handleMontyPayFlow = useCallback(async () => {
     } catch (error) {
       toast.error(error.message || "فشل إرسال OTP");
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   }, [orderSummary, formState.cliqPhone]);
 
   const confirmCliqPayment = useCallback(async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setIsSubmitting(true);
     try {
       const orderData = {
@@ -444,13 +490,14 @@ const handleMontyPayFlow = useCallback(async () => {
         otp: formState.otp,
         orderId: formState.orderId || null,
         orderData,
+        idempotencyKey: cliqAttemptKeyRef.current,
       });
 
       toast.success("تم الدفع بنجاح!");
       navigate(`/success?dbOrderId=${result?.orderId}`);
     } catch (error) {
       toast.error(error.message || "فشل التحقق");
-    } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   }, [cart, user, orderSummary, formState, navigate, appliedPromo]);
@@ -472,6 +519,8 @@ const handleMontyPayFlow = useCallback(async () => {
       toast.error("أدخل رقم التلفون واختر البنك");
       return;
     }
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setIsSubmitting(true);
     try {
       const result = await rtpOtpValidate({
@@ -489,11 +538,14 @@ const handleMontyPayFlow = useCallback(async () => {
     } catch (error) {
       toast.error(error.message || "فشل إرسال OTP");
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   }, [formState.orangePhone, formState.orangeServicerCode, orderSummary.total]);
 
   const confirmOrangePayment = useCallback(async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setIsSubmitting(true);
     try {
       const orderData = {
@@ -551,7 +603,7 @@ const handleMontyPayFlow = useCallback(async () => {
       navigate(`/success?dbOrderId=${result?.orderId}`);
     } catch (error) {
       toast.error(error.message || "فشل التحقق");
-    } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   }, [cart, user, orderSummary, formState, navigate, appliedPromo]);
@@ -561,12 +613,15 @@ const handleMontyPayFlow = useCallback(async () => {
     async (e) => {
       e.preventDefault();
 
+      if (submittingRef.current) return;
+
       const validation = validateOrder({ cart, formState, isTestMode });
       if (!validation.isValid) {
         validation.errors.forEach((err) => toast.error(t(err) || err));
         return;
       }
 
+      submittingRef.current = true;
       setIsSubmitting(true);
 
       // Verify stock right before proceeding to payment gateway
@@ -585,6 +640,7 @@ const handleMontyPayFlow = useCallback(async () => {
           if (serverHasOutOfStock) {
             toast.error(t("cart_out_of_stock_warning", "One or more items in your cart are currently out of stock. Please remove them to proceed."));
             await refreshCart();
+            submittingRef.current = false;
             setIsSubmitting(false);
             return;
           }
@@ -596,22 +652,25 @@ const handleMontyPayFlow = useCallback(async () => {
 
       if (formState.paymentMethod === PAYMENT_METHODS.CLIQ) {
         await handleZainCashFlow();
+        submittingRef.current = false;
         setIsSubmitting(false); // remove loading state when modal opens
         return;
       }
 
       if (formState.paymentMethod === PAYMENT_METHODS.ORANGE_MONEY) {
         await handleOrangeMoneyFlow();
+        submittingRef.current = false;
         setIsSubmitting(false); // remove loading state when modal opens
         return;
       }
 
-      setIsSubmitting(true);
       try {
         await handleMontyPayFlow();
+        // Keep lock engaged while browser navigates away to MontyPay / success
       } catch (err) {
         toast.error(err.message || t(VALIDATION_KEYS.CHECKOUT_FAILED));
-      } finally {
+        montyPayAttemptKeyRef.current = generateIdempotencyKey();
+        submittingRef.current = false;
         setIsSubmitting(false);
       }
     },

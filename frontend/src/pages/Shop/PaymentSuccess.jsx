@@ -51,6 +51,9 @@ function PaymentSuccess() {
         })
         .then((res) => {
           if (res.data?.success) {
+            if (!res.data.alreadyConfirmed) {
+              refreshCart();
+            }
             console.log(
               res.data.alreadyConfirmed
                 ? "[PaymentSuccess] Order already confirmed by callback."

@@ -357,6 +357,10 @@
 const mongoose = require("mongoose");
 const Order = require("../models/orders");
 const Product = require("../models/products");
+const {
+  isOrderIdentityDuplicateError,
+  createOrderWithSeqRetry,
+} = require("./idempotentOrder");
 
 // تنظيف النص: شيل المسافات الزيادة
 const norm = (s) => String(s || "").trim().replace(/\s+/g, " ");
@@ -452,7 +456,7 @@ async function saveIshbekOrder(full) {
     user ? String(user._id) : "NO APP USER",
   );
 
-  const order = new Order({
+  const orderPayload = {
     source: "ishbek",
     userId: user?._id,
     orderNote: full.note || "", // ملاحظة الطلب العامة من اشبك
@@ -469,9 +473,17 @@ async function saveIshbekOrder(full) {
       phone: full.customerPhone || "",
     },
     products,
-  });
+  };
 
-  await order.save();
+  let order;
+  try {
+    order = await createOrderWithSeqRetry(Order, orderPayload);
+  } catch (err) {
+    if (isOrderIdentityDuplicateError(err)) {
+      return null;
+    }
+    throw err;
+  }
 
   // عشان الصورة والاسم يوصلوا للداشبورد لحظياً (بدون ما تحدّث الصفحة)
   await order.populate("products.productId");

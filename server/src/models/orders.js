@@ -126,6 +126,9 @@ const ordersSchema = new mongoose.Schema(
 
     // قناة الطلب عند اشبك (CALL_CENTER, ...)
     channel: { type: String, default: "" },
+
+    // مفتاح عدم التكرار لضمان إنشاء الطلب مرة واحدة فقط بغض النظر عن وسيلة الدفع
+    idempotencyKey: { type: String },
   },
   { timestamps: true },
 );
@@ -161,6 +164,17 @@ ordersSchema.index({ createdAt: -1 });
 ordersSchema.index({ status: 1, createdAt: -1 });
 ordersSchema.index({ assignedRiderId: 1 });
 ordersSchema.index({ status: 1, orderType: 1 });
+ordersSchema.index(
+  { idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $type: "string" } },
+  },
+);
+ordersSchema.index(
+  { "payment.transactionId": 1 },
+  { sparse: true },
+);
 
 const Order = mongoose.model("orders", ordersSchema);
 

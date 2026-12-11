@@ -39,14 +39,14 @@ const OrangeMoneyModal = React.memo(
 
     const handlePhoneKeyDown = useCallback(
       (e) => {
-        if (e.key === "Enter" && isPhoneValid && servicerCode) {
+        if (e.key === "Enter" && isPhoneValid && servicerCode && !isSubmitting) {
           e.preventDefault();
           onSendOtp();
-        } else if (e.key === "Escape") {
+        } else if (e.key === "Escape" && !isSubmitting) {
           onCancel();
         }
       },
-      [isPhoneValid, servicerCode, onSendOtp, onCancel],
+      [isPhoneValid, servicerCode, isSubmitting, onSendOtp, onCancel],
     );
 
     // --- OTP input handlers ---
@@ -60,13 +60,14 @@ const OrangeMoneyModal = React.memo(
 
     const handleOtpKeyDown = useCallback(
       (e) => {
-        if (e.key === "Enter" && otp.length >= 4) {
+        if (e.key === "Enter" && otp.length >= 4 && !isSubmitting) {
+          e.preventDefault();
           onConfirm();
-        } else if (e.key === "Escape") {
+        } else if (e.key === "Escape" && !isSubmitting) {
           onCancel();
         }
       },
-      [otp, onConfirm, onCancel],
+      [otp, isSubmitting, onConfirm, onCancel],
     );
 
     if (!isOpen) return null;
